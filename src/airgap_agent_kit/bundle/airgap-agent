@@ -130,14 +130,15 @@ http() { # method path [json body]; prints the reply
 }
 
 server_pid() { # prints the pid when our server is running
-    local pid
+    local pid running
     pid=$(cat "$state_dir/pid" 2>/dev/null) || return 1
     # the pid could belong to another program after a reboot
-    tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null | grep -qF -- "--api-key-file $state_dir/key" || return 1
+    running=$(tr '\0' ' ' 2>/dev/null <"/proc/$pid/cmdline") 2>/dev/null || return 1
+    [[ $running == *"--api-key-file $state_dir/key"* ]] || return 1
     echo "$pid"
 }
 
-server_ready() { server_pid >/dev/null && http GET /health 2>/dev/null | grep -q '"status":"ok"'; }
+server_ready() { server_pid >/dev/null && [[ $(http GET /health 2>/dev/null) == *'"status":"ok"'* ]]; }
 
 port_in_use() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
 
@@ -234,7 +235,7 @@ check() {
     fi
 
     echo "3. Network"
-    if ! command -v python3 >/dev/null; then
+    if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 8))' 2>/dev/null; then
         echo "   skipped, this part needs Python 3.8 or later"
         return "$failed"
     fi

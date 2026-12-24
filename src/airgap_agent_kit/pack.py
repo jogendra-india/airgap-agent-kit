@@ -72,6 +72,10 @@ def build(output: Path, model: Model = None, server_image=None, split=None,
     catalog = load_catalog()
     if output.exists() and any(output.iterdir()):
         raise PackError(f"{output} already exists and is not empty")
+    # Work next to it and rename at the end, so a bundle is never half finished.
+    finished, output = output, output.with_name(output.name + ".unfinished")
+    if output.exists():
+        shutil.rmtree(output)
     files = output / "files"
     licenses = files / "LICENSES"
     licenses.mkdir(parents=True)
@@ -101,7 +105,10 @@ def build(output: Path, model: Model = None, server_image=None, split=None,
     if split:
         _split_large_files(files, split)
     _write(output / "SHA256SUMS", _checksums(output))
-    return manifest, hash_file(output / "SHA256SUMS")
+    if finished.exists():
+        finished.rmdir()
+    output.rename(finished)
+    return manifest, hash_file(finished / "SHA256SUMS")
 
 
 def _add_npm_program(entry, program, target: Path, licenses: Path):
@@ -240,7 +247,7 @@ def _checksums(root: Path):
 
 
 def _write(path: Path, text):
-    path.write_text(text, encoding="utf-8", newline="\n")
+    path.write_bytes(text.encode("utf-8"))
 
 
 def verify(bundle: Path):

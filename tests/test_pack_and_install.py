@@ -126,6 +126,13 @@ class PackTest(PackCase):
         (self.dir / "bundle/mine").write_text("x")
         self.assertIn("not empty", self.pack("-m", self.reference)[1])
 
+    def test_can_run_again_after_a_failure(self):
+        with mock.patch.object(pack, "_checksums", side_effect=fetch.FetchError("connection lost")):
+            self.assertEqual(self.pack("-m", self.reference)[0], 1)
+        self.assertFalse((self.dir / "bundle").exists())
+        self.assertEqual(self.pack("-m", self.reference)[0], 0)
+        self.assertEqual(pack.verify(self.dir / "bundle"), [])
+
     def test_metadata_skips_arrays(self):
         path = self.dir / "m.gguf"
         path.write_bytes(gguf({"tokens": ["a", "bc"], "n": 7, "after": "x"}))

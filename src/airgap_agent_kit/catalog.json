@@ -41,7 +41,7 @@
       "reference": "docker.io/ai/qwen3.5:4b-q4_K_M@sha256:2777f639865cf7f8f582ca9e56e669d91040c48b8d6d5443d350f182ce960f3a",
       "size": 2740937888,
       "chat_template_kwargs": {"enable_thinking": false},
-      "note": "default; small fixes on an ordinary laptop or server CPU"
+      "note": "default; fixes small bugs on an ordinary CPU"
     },
     "qwen3.5-9b": {
       "title": "Qwen3.5 9B, Q4_K_M",
@@ -50,7 +50,7 @@
       "reference": "docker.io/ai/qwen3.5:9b-q4_K_M@sha256:3493c33b5d9cffd4abedb10f22578831443197ff2aaa10924d8ac1ad345a232b",
       "size": 5680522464,
       "chat_template_kwargs": {"enable_thinking": false},
-      "note": "better edits, about half the speed of the 4B"
+      "note": "larger and slower; not tested yet"
     },
     "qwen3.5-35b-a3b": {
       "title": "Qwen3.5 35B-A3B, Q4_K_M",
@@ -59,7 +59,7 @@
       "reference": "docker.io/ai/qwen3.5:35b-a3b-q4_K_M@sha256:b3646851b1d1fb3a8dffb90b42a02e58caa0ab716226af62361d6c16b38e4951",
       "size": 22016023168,
       "chat_template_kwargs": {"enable_thinking": false},
-      "note": "needs about 32 GB of memory"
+      "note": "22 GB file, plan for 32 GB of memory; not tested yet"
     }
   }
 }

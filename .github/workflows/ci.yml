@@ -1,0 +1,33 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        python: ["3.9", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install .
+      # sudo, because Ubuntu 24.04 does not let ordinary users create network namespaces
+      - run: sudo env "PATH=$PATH" python -m unittest -v
+      - run: shellcheck src/airgap_agent_kit/bundle/airgap-agent src/airgap_agent_kit/bundle/install.sh tests/full_check.sh
+
+  offline-install:
+    name: Install and run with no network
+    runs-on: ubuntu-24.04
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - run: tests/full_check.sh
