@@ -1,0 +1,326 @@
+#!/usr/bin/env bash
+# airgap-agent: start the packed model and the coding agent, all on this machine.
+set -euo pipefail
+
+self=$(readlink -f "${BASH_SOURCE[0]}")
+root=$(dirname "$self")
+config_dir="${XDG_CONFIG_HOME:-$HOME/.config}/airgap-agent"
+state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/airgap-agent"
+settings="$config_dir/settings"
+
+usage() {
+    cat <<'TEXT'
+Usage: airgap-agent [COMMAND]
+
+  (no command)      open the agent in the current directory
+  run "TASK"        do one task and exit; add --auto to skip approval questions
+  start | stop      start or stop the model server (it starts by itself when needed)
+  status | logs     show whether it is running, or its last log lines
+  check             test this install: files, model, and that nothing tries to leave
+  watch -- CMD ...  run any command with no network and list what it tried to reach
+  licenses          show what is installed and under which licences
+  uninstall         remove the program; asks before removing your settings
+  help              show this text
+
+Anything else is passed to opencode, for example: airgap-agent session list
+Settings: ~/.config/airgap-agent/settings
+TEXT
+}
+
+die() { echo "airgap-agent: $*" >&2; exit 1; }
+say() { echo "$*" >&2; }
+
+# --- settings ---------------------------------------------------------------
+
+MODEL_FILE="" MODEL_NAME="" CHAT_TEMPLATE_KWARGS=""          # from the bundle
+ENDPOINT="" ENDPOINT_MODEL="" ENDPOINT_KEY_FILE=""           # an existing server
+CONTEXT=32768 THREADS="" SERVER_ARGS=""                      # the packed server
+# shellcheck source=/dev/null
+. "$root/kit/bundle.env"
+# shellcheck source=/dev/null
+[ ! -f "$root/kit/site.env" ] || . "$root/kit/site.env"
+
+prepare_user_files() {
+    umask 077
+    mkdir -p "$config_dir" "$state_dir"
+    if [ ! -f "$settings" ]; then
+        cat >"$settings" <<'TEXT'
+# Settings for airgap-agent. Remove the leading "#" to change one, then run
+# "airgap-agent stop" so that it takes effect.
+
+# How much text the model can keep in view, in tokens. More needs more memory.
+#CONTEXT=32768
+
+# CPU threads for the model. Empty lets llama.cpp choose.
+#THREADS=8
+
+# More options for llama-server.
+#SERVER_ARGS="--mlock"
+
+# Use an OpenAI-compatible server on your own network instead of the packed model.
+#ENDPOINT=http://10.0.0.5:8000/v1
+#ENDPOINT_MODEL=name-of-the-model
+#ENDPOINT_KEY_FILE=/path/to/a/file/with/the/key
+TEXT
+    fi
+    # shellcheck source=/dev/null
+    . "$settings"
+    if [ ! -s "$state_dir/key" ]; then
+        od -An -N24 -tx1 /dev/urandom | tr -d ' \n' >"$state_dir/key"
+    fi
+    # opencode installs a helper package from npm into its own config directory
+    # in the background. This tells its npm to stay offline, there and only there.
+    local own="${XDG_CONFIG_HOME:-$HOME/.config}/opencode"
+    mkdir -p "$own"
+    [ -e "$own/.npmrc" ] || echo "offline=true" >"$own/.npmrc"
+}
+
+json_string() {
+    local s=${1//\\/\\\\}
+    printf '"%s"' "${s//\"/\\\"}"
+}
+
+write_agent_config() { # base URL, model name, key file
+    cat >"$config_dir/opencode.json" <<JSON
+{
+  "\$schema": "https://opencode.ai/config.json",
+  "model": "airgap/local",
+  "small_model": "airgap/local",
+  "enabled_providers": ["airgap"],
+  "share": "disabled",
+  "autoupdate": false,
+  "provider": {
+    "airgap": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "On this network",
+      "options": {
+        "baseURL": $(json_string "$1"),
+        "apiKey": $(json_string "{file:$3}")
+      },
+      "models": {
+        "local": {
+          "id": $(json_string "$2"),
+          "name": $(json_string "$2"),
+          "limit": { "context": $CONTEXT, "output": 8192 }
+        }
+      }
+    }
+  },
+  "agent": {
+    "build": {
+      "prompt": $(json_string "{file:$root/kit/prompt.md}"),
+      "tools": { "task": false, "todowrite": false, "webfetch": false, "websearch": false, "skill": false }
+    },
+    "title": { "disable": true }
+  }
+}
+JSON
+}
+
+# --- model server -----------------------------------------------------------
+
+http() { # method path [json body]; prints the reply
+    local method=$1 path=$2 body=${3:-} port key
+    port=$(cat "$state_dir/port") key=$(cat "$state_dir/key")
+    exec 3<>"/dev/tcp/127.0.0.1/$port" || return 1
+    printf '%s %s HTTP/1.0\r\nHost: 127.0.0.1\r\nAuthorization: Bearer %s\r\nContent-Type: application/json\r\nContent-Length: %s\r\n\r\n%s' \
+        "$method" "$path" "$key" "$(printf %s "$body" | wc -c)" "$body" >&3
+    cat <&3
+    exec 3>&-
+}
+
+server_pid() { # prints the pid when our server is running
+    local pid
+    pid=$(cat "$state_dir/pid" 2>/dev/null) || return 1
+    # the pid could belong to another program after a reboot
+    tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null | grep -qF -- "--api-key-file $state_dir/key" || return 1
+    echo "$pid"
+}
+
+server_ready() { server_pid >/dev/null && http GET /health 2>/dev/null | grep -q '"status":"ok"'; }
+
+port_in_use() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
+
+start_server() {
+    if server_ready; then return; fi
+    [ -n "$MODEL_FILE" ] || die "this install has no model. Set ENDPOINT in $settings"
+    if ! server_pid >/dev/null; then
+        local need have port=18080
+        need=$(($(du -Lk --total "$root/model/"*.gguf | tail -n 1 | cut -f 1) / 1024))
+        have=$(($(awk '/^MemAvailable/ {print $2}' /proc/meminfo) / 1024))
+        [ "$have" -gt "$need" ] || say "Warning: the model needs more than $need MB of memory and $have MB is free. This will be slow or fail."
+        while port_in_use "$port"; do port=$((port + 1)); done
+        echo "$port" >"$state_dir/port"
+        local args=(--model "$root/model/$MODEL_FILE" --alias "$MODEL_NAME" --host 127.0.0.1 --port "$port"
+            --api-key-file "$state_dir/key" --ctx-size "$CONTEXT" --parallel 1 --jinja --offline --no-ui)
+        [ -z "$THREADS" ] || args+=(--threads "$THREADS")
+        [ -z "$CHAT_TEMPLATE_KWARGS" ] || args+=(--chat-template-kwargs "$CHAT_TEMPLATE_KWARGS")
+        # shellcheck disable=SC2206  # the setting holds several words on purpose
+        [ -z "$SERVER_ARGS" ] || args+=($SERVER_ARGS)
+        # The packed loader and C library are used, so old distributions work too.
+        setsid "$root/server/ld.so" --library-path "$root/server" "$root/server/llama-server" "${args[@]}" \
+            </dev/null >"$state_dir/server.log" 2>&1 &
+        echo $! >"$state_dir/pid"
+    fi
+    say "Loading $MODEL_NAME ..."
+    local waited=0
+    until server_ready; do
+        server_pid >/dev/null || { tail -n 15 "$state_dir/server.log" >&2; die "the model server stopped. Log: $state_dir/server.log"; }
+        [ "$waited" -lt 600 ] || die "the model is still not ready after 10 minutes. Log: $state_dir/server.log"
+        sleep 1
+        waited=$((waited + 1))
+    done
+}
+
+stop_server() {
+    local pid
+    pid=$(server_pid) || { say "The model server is not running."; return; }
+    kill "$pid"
+    for _ in $(seq 50); do server_pid >/dev/null || break; sleep 0.1; done
+    if server_pid >/dev/null; then kill -9 "$pid"; fi
+    rm -f "$state_dir/pid"
+    say "Stopped the model server."
+}
+
+# --- agent ------------------------------------------------------------------
+
+agent() {
+    # rg must be on PATH: without it opencode tries to download it and hangs.
+    # Loopback must not go through a proxy.
+    env PATH="$root/agent:$PATH" OPENCODE_CONFIG="$config_dir/opencode.json" \
+        OPENCODE_DISABLE_MODELS_FETCH=1 OPENCODE_DISABLE_LSP_DOWNLOAD=1 OPENCODE_DISABLE_AUTOUPDATE=1 \
+        NO_PROXY="127.0.0.1,localhost${NO_PROXY:+,$NO_PROXY}" no_proxy="127.0.0.1,localhost${no_proxy:+,$no_proxy}" \
+        "$root/agent/opencode" "$@"
+}
+
+connect() { # make a model available and point the agent at it
+    if [ -n "$ENDPOINT" ]; then
+        [ -n "$ENDPOINT_MODEL" ] || die "ENDPOINT_MODEL is not set. See $settings"
+        write_agent_config "$ENDPOINT" "$ENDPOINT_MODEL" "${ENDPOINT_KEY_FILE:-$state_dir/key}"
+    else
+        start_server
+        write_agent_config "http://127.0.0.1:$(cat "$state_dir/port")/v1" "$MODEL_NAME" "$state_dir/key"
+    fi
+}
+
+# --- check ------------------------------------------------------------------
+
+check() {
+    local failed=0 reply speed report code
+    echo "1. Installed files"
+    if (cd "$root" && sha256sum --check --quiet INSTALLED.sha256); then
+        echo "   ok, every file matches its checksum"
+    else
+        echo "   FAILED, install the bundle again"
+        failed=1
+    fi
+
+    echo "2. Model"
+    if [ -n "$ENDPOINT" ]; then
+        echo "   skipped, this install uses $ENDPOINT"
+    elif [ -z "$MODEL_FILE" ]; then
+        echo "   skipped, this install has no model"
+    else
+        start_server
+        reply=$(http POST /v1/chat/completions \
+            '{"messages":[{"role":"user","content":"Write a Python function that reverses a string."}],"max_tokens":80}') || true
+        speed=$(printf %s "$reply" | grep -o '"predicted_per_second":[0-9.]*' | cut -d: -f2) || true
+        if [ -n "$speed" ]; then
+            printf '   ok, %s answers at %.1f tokens per second\n' "$MODEL_NAME" "$speed"
+        else
+            echo "   FAILED, no answer. Log: $state_dir/server.log"
+            failed=1
+        fi
+    fi
+
+    echo "3. Network"
+    if ! command -v python3 >/dev/null; then
+        echo "   skipped, this part needs Python 3.8 or later"
+        return "$failed"
+    fi
+    report=$(mktemp)
+    code=0
+    python3 "$root/kit/egress.py" --timeout 120 -- "$BASH" "$self" scripted-session >"$report" 2>&1 || code=$?
+    if ! grep -q "^scripted session: ok" "$report"; then
+        if [ "$code" = 2 ]; then
+            echo "   could not run: $(sed -n 's/^egress: //p' "$report")"
+        else
+            echo "   FAILED, the agent did not finish its scripted session:"
+            sed 's/^/   | /' "$report"
+        fi
+        failed=1
+    elif [ "$code" = 0 ]; then
+        echo "   ok, the agent read, searched, edited and ran a command, and nothing tried to leave"
+    else
+        echo "   the agent works, but it tried to reach other machines:"
+        sed -n '/outbound attempt/,$p' "$report" | sed 's/^/   /'
+        failed=1
+    fi
+    rm -f "$report"
+    return "$failed"
+}
+
+scripted_session() { # runs inside the recorder, with a scripted stand-in for the model
+    local work server port=18079
+    work=$(mktemp -d)
+    # shellcheck disable=SC2064
+    trap "rm -rf '$work'" EXIT
+    mkdir "$work/project"
+    echo hello >"$work/project/hello.txt"
+    python3 "$root/kit/scripted_model.py" "$port" "$work/project" &
+    server=$!
+    until port_in_use "$port"; do kill -0 "$server" || exit 1; sleep 0.1; done
+    export XDG_CONFIG_HOME="$work/config" XDG_DATA_HOME="$work/data" XDG_STATE_HOME="$work/state" XDG_CACHE_HOME="$work/cache"
+    config_dir="$work/config/airgap-agent" state_dir="$work/state/airgap-agent" settings="$work/config/airgap-agent/settings"
+    prepare_user_files
+    write_agent_config "http://127.0.0.1:$port/v1" scripted "$state_dir/key"
+    cd "$work/project"
+    agent run "Say goodbye instead of hello" </dev/null || true
+    kill "$server"
+    [ "$(cat hello.txt)" = goodbye ] || exit 1
+    echo "scripted session: ok"
+}
+
+uninstall() {
+    local answer=""
+    if server_pid >/dev/null; then stop_server; fi
+    [ -f "$root/INSTALLED.sha256" ] || die "$root does not look like an install"
+    if [ -t 0 ]; then
+        read -r -p "Also delete your settings and logs in $config_dir and $state_dir? [y/N] " answer
+    fi
+    case $answer in [yY]*) rm -rf "$config_dir" "$state_dir" ;; esac
+    if [ -f "$root/kit/link" ]; then
+        local link
+        link=$(cat "$root/kit/link")
+        [ "$(readlink -f "$link")" != "$self" ] || rm -f "$link"
+    fi
+    rm -rf "$root"
+    echo "Removed $root"
+}
+
+case ${1:-} in
+    help | --help | -h) usage; exit ;;
+    licenses)
+        echo "Licence texts: $root/LICENSES"
+        echo
+        cat "$root/manifest.json"
+        exit
+        ;;
+    watch) shift; exec python3 "$root/kit/egress.py" "$@" ;;
+    scripted-session) scripted_session; exit ;;
+esac
+
+prepare_user_files
+case ${1:-} in
+    start) if [ -n "$ENDPOINT" ]; then die "this install uses $ENDPOINT, there is nothing to start"; fi
+        start_server; say "Ready on 127.0.0.1:$(cat "$state_dir/port")" ;;
+    stop) stop_server ;;
+    status)
+        if [ -n "$ENDPOINT" ]; then echo "Using $ENDPOINT ($ENDPOINT_MODEL)"
+        elif server_ready; then echo "$MODEL_NAME is running on 127.0.0.1:$(cat "$state_dir/port"), pid $(server_pid)"
+        else echo "The model server is not running."; fi ;;
+    logs) tail -n "${2:-40}" "$state_dir/server.log" ;;
+    check) check ;;
+    uninstall) uninstall ;;
+    *) connect; agent "$@" ;;
+esac

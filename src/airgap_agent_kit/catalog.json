@@ -1,0 +1,65 @@
+{
+  "agent": {
+    "name": "opencode",
+    "version": "1.19.6",
+    "license": "MIT",
+    "homepage": "https://opencode.ai",
+    "url": "https://registry.npmjs.org/opencode-linux-x64-baseline/-/opencode-linux-x64-baseline-1.19.6.tgz",
+    "digest": "sha512:e75e22d5c8fc64672040a5e0dc4a807b6615579203ec42b7bba2ee22ab123e1a559d60f05a38897a363384e5876d1318a5f6d56ede831da6ecf4151bc079fbce",
+    "license_url": "https://registry.npmjs.org/opencode-ai/-/opencode-ai-1.19.6.tgz",
+    "license_digest": "sha512:c74c93be5ab70b2869df3d4886c36592d2daf4cfc549ba4c5a20e570696328c4e504a74733fba6ff4dc979d25aef5376c8d94790ebce3c8d07e2d6f25eeb86c0"
+  },
+  "search": {
+    "name": "ripgrep",
+    "version": "1.18.0 (npm build)",
+    "license": "MIT",
+    "homepage": "https://github.com/microsoft/vscode-ripgrep",
+    "url": "https://registry.npmjs.org/@vscode/ripgrep-linux-x64/-/ripgrep-linux-x64-1.18.0.tgz",
+    "digest": "sha512:990ddb56b5299c3dafb3b413d2f5fdd0bb7472752ae3aeee16d124b4876c249996dbde91a1250b446a968331b500ac720693430fa97864ee2a29fe928320b6dd"
+  },
+  "server": {
+    "name": "llama.cpp",
+    "license": "MIT",
+    "homepage": "https://github.com/ggml-org/llama.cpp",
+    "image": "docker.io/docker/model-runner:v1.2.9@sha256:cfd33af4436042f6deafce8f9f515f925cb723db6ad2dbc1b8adc331c72bb130"
+  },
+  "default_model": "qwen3.5-4b",
+  "models": {
+    "qwen3.5-2b": {
+      "title": "Qwen3.5 2B, Q4_K_M",
+      "license": "apache-2.0",
+      "homepage": "https://huggingface.co/Qwen/Qwen3.5-2B",
+      "reference": "docker.io/ai/qwen3.5:2b-q4_K_M@sha256:0afee0b0ab6d669b2bfcd0bbd85ee83bb91e8e5b6f3b42f5411daf987f26e089",
+      "size": 1280835840,
+      "chat_template_kwargs": {"enable_thinking": false},
+      "note": "smallest; for trying the kit out"
+    },
+    "qwen3.5-4b": {
+      "title": "Qwen3.5 4B, Q4_K_M",
+      "license": "apache-2.0",
+      "homepage": "https://huggingface.co/Qwen/Qwen3.5-4B",
+      "reference": "docker.io/ai/qwen3.5:4b-q4_K_M@sha256:2777f639865cf7f8f582ca9e56e669d91040c48b8d6d5443d350f182ce960f3a",
+      "size": 2740937888,
+      "chat_template_kwargs": {"enable_thinking": false},
+      "note": "default; small fixes on an ordinary laptop or server CPU"
+    },
+    "qwen3.5-9b": {
+      "title": "Qwen3.5 9B, Q4_K_M",
+      "license": "apache-2.0",
+      "homepage": "https://huggingface.co/Qwen/Qwen3.5-9B",
+      "reference": "docker.io/ai/qwen3.5:9b-q4_K_M@sha256:3493c33b5d9cffd4abedb10f22578831443197ff2aaa10924d8ac1ad345a232b",
+      "size": 5680522464,
+      "chat_template_kwargs": {"enable_thinking": false},
+      "note": "better edits, about half the speed of the 4B"
+    },
+    "qwen3.5-35b-a3b": {
+      "title": "Qwen3.5 35B-A3B, Q4_K_M",
+      "license": "apache-2.0",
+      "homepage": "https://huggingface.co/Qwen/Qwen3.5-35B-A3B",
+      "reference": "docker.io/ai/qwen3.5:35b-a3b-q4_K_M@sha256:b3646851b1d1fb3a8dffb90b42a02e58caa0ab716226af62361d6c16b38e4951",
+      "size": 22016023168,
+      "chat_template_kwargs": {"enable_thinking": false},
+      "note": "needs about 32 GB of memory"
+    }
+  }
+}

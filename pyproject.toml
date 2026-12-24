@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "airgap-agent-kit"
+description = "Pack a coding agent, an open model and everything they need into one directory that installs on a Linux machine with no internet"
+readme = "README.md"
+requires-python = ">=3.9"
+license = "MIT"
+license-files = ["LICENSE"]
+keywords = ["airgap", "offline", "coding-agent", "llama.cpp", "opencode", "local-llm"]
+classifiers = [
+  "Environment :: Console",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3 :: Only",
+  "Topic :: Software Development",
+]
+dynamic = ["version"]
+
+[project.scripts]
+airgap-kit = "airgap_agent_kit.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "airgap_agent_kit.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+airgap_agent_kit = ["catalog.json", "notices/*", "bundle/*"]
